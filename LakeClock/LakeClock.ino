@@ -54,7 +54,10 @@ struct Lake {
   char date[11]{};
   float percent = 0, level = 0, weekChange = NAN;
 };
+enum class Sky : uint8_t { Unknown, Sun, Moon, Cloud, PartlySunny, PartlyClear, Rain, Snow, Storm, Fog };
+
 struct Report {
+  Sky sky = Sky::Unknown;
   Lake lake;
   char city[48]{}, temperature[16]{}, rain[20]{}, wind[32]{};
   char status[32] = "Waiting for Wi-Fi";
@@ -90,16 +93,29 @@ class Sources {
     forecastUrl = grid["properties"]["forecastHourly"] | "";
     return forecastUrl.startsWith("https://api.weather.gov/");
   }
+  static Sky classifySky(String condition, bool day) {
+    condition.toLowerCase();
+    auto has = [&](const char *word) { return condition.indexOf(word) >= 0; };
+    if (has("thunder")) return Sky::Storm;
+    if (has("snow") || has("flurr") || has("sleet") || has("ice") || has("freezing")) return Sky::Snow;
+    if (has("rain") || has("shower") || has("drizzle")) return Sky::Rain;
+    if (has("fog") || has("haze") || has("mist") || has("smoke")) return Sky::Fog;
+    if (has("partly") || has("mostly sunny") || has("mostly clear")) return day ? Sky::PartlySunny : Sky::PartlyClear;
+    if (has("cloud") || has("overcast")) return Sky::Cloud;
+    if (has("clear") || has("sunny") || has("fair")) return day ? Sky::Sun : Sky::Moon;
+    return Sky::Unknown;
+  }
   bool weather() {
     if (forecastUrl.isEmpty() && !locate()) { forecastUrl = ""; return false; }
     JsonDocument data, filter;
     auto keys = filter["properties"]["periods"][0].to<JsonObject>();
-    for (const char *key : {"temperature", "temperatureUnit", "windSpeed", "windDirection"}) keys[key] = true;
+    for (const char *key : {"temperature", "temperatureUnit", "windSpeed", "windDirection", "shortForecast", "isDaytime"}) keys[key] = true;
     keys["probabilityOfPrecipitation"]["value"] = true;
     int status = json(forecastUrl, data, filter);
     if (status == 404) forecastUrl = "";
     JsonObject hour = data["properties"]["periods"][0];
     if (status != 200 || !hour["temperature"].is<int>()) return false;
+    report.sky = classifySky(hour["shortForecast"] | "", hour["isDaytime"] | true);
     snprintf(report.temperature, sizeof(report.temperature), "%d %s", hour["temperature"].as<int>(), hour["temperatureUnit"] | "");
     auto rain = hour["probabilityOfPrecipitation"]["value"];
     if (rain.is<int>()) snprintf(report.rain, sizeof(report.rain), "Rain %d%%", rain.as<int>());
@@ -227,6 +243,8 @@ class Faces {
   int batteryBars = -1;
   float batteryMv = 0;
   uint32_t lastBattery = 0, lastGesture = 0;
+  uint32_t faceSince = 0, lastFrame = 0;
+  bool timerStarted = false;
   time_t displayedMinute = -1;
   const uint16_t white = 0xffff, navy = 0x0864, blue = 0x032e, mint = 0x76f7;
   void label(String text, int y, int size = 2, uint16_t color = 0xffff) {
@@ -268,7 +286,7 @@ class Faces {
     else if (id == 5 && face == Clock) { face = Travis; details = false; }
     else if (id == 5 && face == Travis) details = !details;
     else return;
-    lastGesture = millis(); dirty = true;
+    lastGesture = millis(); faceSince = lastGesture; dirty = true;
   }
   void drawClock(time_t now) {
     label("CENTRAL TIME", 62, 2, mint);
@@ -280,20 +298,92 @@ class Faces {
     }
     label(view.lake.date[0] ? "Travis " + String(view.lake.percent, 1) + "%" : String("Lake report pending"), 180, 1);
   }
+  void sun(int x, int y) {
+    const uint16_t amber = 0xfd04, light = 0xff50;
+    for (int ray = 0; ray < 8; ++ray) {
+      float angle = ray * PI / 4;
+      int dx = lroundf(20 * cosf(angle)), dy = lroundf(20 * sinf(angle));
+      frame.drawLine(x + dx, y + dy, x + lroundf(27 * cosf(angle)), y + lroundf(27 * sinf(angle)), amber);
+    }
+    frame.fillCircle(x, y, 15, amber); frame.fillCircle(x - 2, y - 2, 12, light);
+  }
+  void moon(int x, int y) {
+    frame.fillCircle(x, y, 18, 0xff79); frame.fillCircle(x + 8, y - 6, 16, navy);
+    frame.drawFastHLine(x + 18, y - 16, 7, white); frame.drawFastVLine(x + 21, y - 19, 7, white);
+  }
+  void cloud(int x, int y) {
+    frame.fillRoundRect(x - 25, y, 50, 14, 7, 0x940f);
+    frame.fillCircle(x - 14, y + 1, 9, 0xd71c); frame.fillCircle(x - 1, y - 5, 14, 0xd71c);
+    frame.fillCircle(x + 14, y, 10, 0xd71c); frame.fillRoundRect(x - 24, y, 48, 10, 5, 0xd71c);
+  }
+  void flake(int x, int y, int radius) {
+    for (int arm = 0; arm < 6; ++arm) {
+      float angle = arm * PI / 3 - PI / 2;
+      float dx = cosf(angle), dy = sinf(angle);
+      frame.drawLine(x, y, x + lroundf(radius * dx), y + lroundf(radius * dy), 0xbfff);
+      for (int side : {-1, 1}) {
+        float branch = angle + side * PI / 4;
+        int bx = x + lroundf(radius * 0.48f * dx), by = y + lroundf(radius * 0.48f * dy);
+        frame.drawLine(bx, by, bx + lroundf(radius * 0.38f * cosf(branch)), by + lroundf(radius * 0.38f * sinf(branch)), white);
+      }
+    }
+  }
+  void weatherIcon(Sky sky, int x, int y) {
+    switch (sky) {
+      case Sky::Sun: sun(x, y); break;
+      case Sky::Moon: moon(x, y); break;
+      case Sky::Snow: flake(x, y, 23); break;
+      case Sky::PartlySunny: sun(x - 10, y - 7); cloud(x + 5, y + 8); break;
+      case Sky::PartlyClear: moon(x - 10, y - 7); cloud(x + 5, y + 8); break;
+      case Sky::Cloud: cloud(x, y); break;
+      case Sky::Rain:
+        cloud(x, y - 8);
+        for (int i = -1; i <= 1; ++i) {
+          int at = x + i * 13; frame.drawLine(at, y + 9, at - 4, y + 18, 0x46ff);
+          frame.drawLine(at + 1, y + 9, at - 3, y + 18, 0x46ff);
+        }
+        break;
+      case Sky::Storm:
+        cloud(x, y - 8); frame.fillTriangle(x, y + 5, x + 10, y + 5, x - 5, y + 17, 0xff08);
+        frame.fillTriangle(x + 2, y + 12, x + 9, y + 12, x - 4, y + 26, 0xff08); break;
+      case Sky::Fog:
+        cloud(x, y - 9); frame.drawFastHLine(x - 23, y + 10, 40, 0x9d18);
+        frame.drawFastHLine(x - 14, y + 16, 35, 0x9d18); break;
+      default: frame.drawCircle(x, y, 14, 0x74b3); label("?", y - 7, 2); break;
+    }
+  }
   void drawWeather() {
-    label("LOCAL FORECAST", 54, 2, mint);
-    label(view.city[0] ? view.city : "Locating device", 82);
-    if (view.temperature[0]) {
-      label(view.temperature, 108, 4); label(view.rain, 150); label(view.wind, 173, 1);
-      if (view.status[0]) label(view.status, 188, 1);
-    } else label(view.status[0] ? view.status : "Loading forecast", 125, 1);
+    label("HOURLY FORECAST", 39, 1, mint);
+    label(view.city[0] ? view.city : "Locating device", 54, 2);
+    if (!view.temperature[0]) { label(view.status[0] ? view.status : "Loading forecast", 121, 1); return; }
+    weatherIcon(view.sky, 120, 102);
+    label(view.temperature, 137, 4); label(view.rain, 177); label(view.wind, 198, 1);
+    if (view.status[0]) label(view.status, 211, 1);
+  }
+  // A cross-section of the lake. Leave a little sky above a full reservoir so
+  // the crest is visible at high readings; the number is the reported percent.
+  void waterWindow(float percent) {
+    const int left = 58, right = 181, top = 64, bottom = 102, radius = 13;
+    frame.fillRoundRect(left, top, right - left + 1, bottom - top + 1, radius, 0x128a);
+    float phase = (lastFrame % 8000UL) * (2 * PI / 8000.0f);
+    float baseline = bottom - 3 - constrain(percent, 0.0f, 100.0f) * 0.28f;
+    for (int x = left; x <= right; ++x) {
+      int edge = min(x - left, right - x);
+      int inset = edge < radius ? radius - int(sqrtf(radius * radius - sq(radius - edge))) : 0;
+      int floorY = bottom - inset, ceilingY = top + inset;
+      float u = (x - left) * 0.065f;
+      int crest = lroundf(baseline + 2.2f * sinf(u + phase) + sinf(u * 2 - phase));
+      int front = lroundf(baseline + 4 + 2.3f * sinf(u - phase));
+      if (percent <= 0) continue;
+      int backY = max(ceilingY, crest), frontY = max(ceilingY, front);
+      if (backY <= floorY) frame.drawFastVLine(x, backY, floorY - backY + 1, 0x2638);
+      if (frontY <= floorY) frame.drawFastVLine(x, frontY, floorY - frontY + 1, 0x0394);
+      if (crest >= ceilingY && crest <= floorY) frame.drawPixel(x, crest, 0x9ffb);
+    }
+    frame.drawRoundRect(left, top, right - left + 1, bottom - top + 1, radius, 0x54b3);
   }
   void drawLake() {
-    if (view.lake.date[0] && !details) {
-      int top = 240 - lroundf(2.4f * constrain(view.lake.percent, 0.0f, 100.0f));
-      if (top < 240) { frame.fillRect(0, top, 240, 240 - top, blue); frame.drawFastHLine(0, top, 240, mint); }
-    }
-    label("LAKE TRAVIS", 57, 2, mint);
+    label("LAKE TRAVIS", 43, 2, mint);
     if (!view.lake.date[0]) { label("Awaiting lake data", 112, 2); return; }
     if (details) {
       label(String(view.lake.level, 2) + " ft", 95, 3);
@@ -301,17 +391,25 @@ class Faces {
       if (isfinite(view.lake.weekChange)) trend = String("7 days: ") + (view.lake.weekChange > 0 ? "+" : "") + String(view.lake.weekChange, 2) + " ft";
       label(trend, 139, 1);
     } else {
-      label(String(view.lake.percent, 1) + "%", 95, 4);
-      label(view.lake.percent >= 100 ? "At capacity" : "of capacity", 140, 2);
+      waterWindow(view.lake.percent);
+      label(String(view.lake.percent, 1) + "%", 117, 4);
+      label(view.lake.percent >= 100 ? "At capacity" : "of capacity", 157, 2);
     }
-    label(String("As of ") + view.lake.date, 174, 1);
+    label(String("As of ") + view.lake.date, 192, 1);
   }
 public:
   void tick() {
     if (xQueueReceive(reports, &view, 0) == pdTRUE) dirty = true;
     bool portal = wifi.getConfigPortalActive();
     if (portal != wasPortal) { face = portal ? Setup : Clock; details = false; dirty = true; }
+    if (!timerStarted || portal != wasPortal) { faceSince = millis(); timerStarted = true; }
     gesture(portal);
+    uint32_t nowMs = millis();
+    if (face != Setup && nowMs - faceSince >= minuteMs) {
+      face = Face((int(face) + 1) % 3);
+      details = false; faceSince = nowMs; dirty = true;
+    }
+    if (face == Travis && !details && view.lake.date[0] && nowMs - lastFrame >= 160) dirty = true;
     if (!lastBattery || millis() - lastBattery >= 3000) {
       int previous = batteryBars; sampleBattery(); lastBattery = millis(); dirty |= previous != batteryBars;
     }
@@ -319,6 +417,7 @@ public:
     if (!dirty && portal == wasPortal && now / 60 == displayedMinute) return;
     wasPortal = portal; displayedMinute = now / 60; dirty = false;
     if (!frame.getBuffer()) return;
+    lastFrame = nowMs;
     frame.fillScreen(navy); frame.setTextWrap(false);
     if (face == Setup) {
       label("WI-FI SETUP", 54, 2, mint); label("Join this network", 85, 1); label(portalName, 101, 2);
