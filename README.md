@@ -9,10 +9,10 @@ A round, battery-powered ESP32 desk clock for anyone who keeps an eye on Lake Tr
 | Face | What you’ll see |
 | --- | --- |
 | **Clock** | Large Central Time digits, the date, and a small Lake Travis percent-full reading. The clock syncs over Wi-Fi using NTP and adjusts for daylight saving time. |
-| **Weather** | The detected city and its hourly forecast, including temperature, rain chance, and wind. |
-| **Lake Travis** | A blue waterline behind a large percent-full reading. Tap for the mean water elevation in feet, the rise or fall over the past week, and the date of the reading. |
+| **Weather** | The detected city and an illustrated hourly forecast. A sun, crescent moon, cloud, rain shower, snowflake, lightning bolt, or bank of fog sits above temperature, rain chance, and wind. |
+| **Lake Travis** | Two layers of gently moving blue water sit above the percent-full reading. The water rises and falls with the reported level. Tap for the mean water elevation in feet, the rise or fall over the past week, and the date of the reading. |
 
-Swipe between all three faces. A four-bar battery icon stays in the same spot on each one, leaving the big percentage on the lake face unambiguously about water.
+The display cycles **Clock → Weather → Lake Travis** every 60 seconds. Swipe left or right to switch immediately. A swipe or navigation tap gives you a fresh minute on the selected face. Wi-Fi setup stays on screen until you leave it. A four-bar battery icon stays in the same spot on each one, leaving the big percentage on the lake face unambiguously about water.
 
 ## Where the readings come from
 
