@@ -221,7 +221,7 @@ volatile bool touchEvent = false;
 void IRAM_ATTR touchInterrupt() { touchEvent = true; }
 
 class Faces {
-  enum Face { Clock, Weather, Travis };
+  enum Face { Clock, Weather, Travis, Setup };
   Face face = Clock;
   bool details = false, dirty = true, wasPortal = false;
   int batteryBars = -1;
@@ -253,14 +253,18 @@ class Faces {
     while (batteryBars < 4 && batteryMv > thresholds[batteryBars] + 20) ++batteryBars;
     while (batteryBars > 0 && batteryMv < thresholds[batteryBars - 1] - 20) --batteryBars;
   }
-  void gesture() {
+  void gesture(bool portal) {
     if (!touchEvent) return;
     touchEvent = false;
     Wire.beginTransmission(0x15); Wire.write(0x01);
     if (Wire.endTransmission(false) || Wire.requestFrom(uint8_t(0x15), uint8_t(1)) != 1) return;
     int id = Wire.read();
     if (!id || millis() - lastGesture < 220) return;
-    if (id == 3 || id == 4) { face = Face((int(face) + (id == 3 ? 1 : 2)) % 3); details = false; }
+    if (id == 3 || id == 4) {
+      int count = portal ? 4 : 3;
+      face = Face((int(face) + (id == 3 ? 1 : count - 1)) % count);
+      details = false;
+    }
     else if (id == 5 && face == Clock) { face = Travis; details = false; }
     else if (id == 5 && face == Travis) details = !details;
     else return;
@@ -298,25 +302,27 @@ class Faces {
       label(trend, 139, 1);
     } else {
       label(String(view.lake.percent, 1) + "%", 95, 4);
-      label(view.lake.percent >= 100 ? "Full today" : "of capacity", 140, 2);
+      label(view.lake.percent >= 100 ? "At capacity" : "of capacity", 140, 2);
     }
     label(String("As of ") + view.lake.date, 174, 1);
   }
 public:
   void tick() {
     if (xQueueReceive(reports, &view, 0) == pdTRUE) dirty = true;
-    gesture();
+    bool portal = wifi.getConfigPortalActive();
+    if (portal != wasPortal) { face = portal ? Setup : Clock; details = false; dirty = true; }
+    gesture(portal);
     if (!lastBattery || millis() - lastBattery >= 3000) {
       int previous = batteryBars; sampleBattery(); lastBattery = millis(); dirty |= previous != batteryBars;
     }
-    time_t now = time(nullptr); bool portal = wifi.getConfigPortalActive();
+    time_t now = time(nullptr);
     if (!dirty && portal == wasPortal && now / 60 == displayedMinute) return;
     wasPortal = portal; displayedMinute = now / 60; dirty = false;
     if (!frame.getBuffer()) return;
     frame.fillScreen(navy); frame.setTextWrap(false);
-    if (portal) {
+    if (face == Setup) {
       label("WI-FI SETUP", 54, 2, mint); label("Join this network", 85, 1); label(portalName, 101, 2);
-      label(String("Key: ") + portalKey, 134, 1); label("Open 192.168.4.1", 158, 1);
+      label(String("Key: ") + portalKey, 134, 1); label("Open 192.168.4.1", 158, 1); label("Swipe for clock or lake", 180, 1);
     } else if (face == Clock) drawClock(now);
     else if (face == Weather) drawWeather();
     else drawLake();
