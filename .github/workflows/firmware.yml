@@ -22,4 +22,10 @@ jobs:
           arduino-cli core install esp32:esp32@3.2.1
           arduino-cli lib install 'Adafruit GC9A01A' 'ArduinoJson@7.4.2' 'WiFiManager@2.0.17'
       - name: Build for Waveshare ESP32-S3
-        run: arduino-cli compile --fqbn 'esp32:esp32:esp32s3:FlashSize=16M,PSRAM=enabled,PartitionScheme=huge_app' LakeClock
+        run: arduino-cli compile --fqbn 'esp32:esp32:esp32s3:FlashSize=16M,PSRAM=enabled,PartitionScheme=app3M_fat9M_16MB' --output-dir build LakeClock
+      - name: Save Wi-Fi update binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: LakeClock-WiFi-update
+          path: build/LakeClock.ino.bin
+          if-no-files-found: error
