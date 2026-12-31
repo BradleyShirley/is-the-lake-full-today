@@ -33,7 +33,7 @@ The battery indicator estimates charge from the board’s voltage reading. Smoot
 
 ## Build and first boot
 
-1. In Arduino IDE 2, install **esp32 by Espressif Systems 3.2.1** in Boards Manager. Select **ESP32S3 Dev Module**, 16 MB flash, **QSPI PSRAM**, and **Huge APP (3 MB)**.
+1. In Arduino IDE 2, install **esp32 by Espressif Systems 3.2.1** in Boards Manager. Select **ESP32S3 Dev Module**, 16 MB flash, **QSPI PSRAM**, and **16M Flash (3MB APP/9.9MB FATFS)** (`app3M_fat9M_16MB`, two firmware slots).
 2. In Library Manager, install **Adafruit GC9A01A** with its dependencies, **ArduinoJson 7.4.2**, and **WiFiManager 2.0.17** by tzapu.
 3. Open [LakeClock.ino](LakeClock/LakeClock.ino), select the board’s USB port, verify, and upload. On first boot, join the setup network and enter the key shown on the round screen. Open `192.168.4.1` in your phone browser if the setup page does not open automatically. Select your 2.4 GHz Wi-Fi and save its password.
 4. Once connected, allow time for the clock to sync before the first HTTPS requests. Swipe between faces, tap the clock to jump to Lake Travis, and tap the lake face to switch between the waterline and the reading details.
@@ -46,6 +46,14 @@ The Wi-Fi password stays on the ESP32. The location service sees the network’s
 - Check the detected city on the weather face, then try another network. Confirm the interface responds to touch while requests are in progress.
 - Compare reported battery bars at several charge levels against a meter on the 1,100 mAh pack. Charging can raise terminal voltage. The bars estimate charge and do not indicate charger status.
 
+
+## Updating over Wi-Fi
+
+Flash the complete `LakeClock` sketch folder over USB once using the partition setting above. For later firmware versions:
+
+1. Open a successful [Compile LakeClock run](https://github.com/BradleyShirley/is-the-lake-full-today/actions/workflows/firmware.yml), download `LakeClock-WiFi-update` under **Artifacts**, and unzip it. You can send the enclosed `LakeClock.ino.bin` directly to the clock owner.
+2. Keep the clock powered and connect a phone or computer to the same Wi-Fi. With the clock already running, hold **BOOT** for three seconds.
+3. Open the HTTP address displayed on the clock. Sign in as `clock` with the temporary password shown, choose `LakeClock.ino.bin`, and select **Install and restart**. The update page stays open for five minutes.
 
 ## Lakeside lore
 
