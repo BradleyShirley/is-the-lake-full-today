@@ -45,3 +45,8 @@ The Wi-Fi password stays on the ESP32. The location service sees the network’s
 - Compare the lake percentage, date, and weekly change with the linked TWDB report. Disconnect Wi-Fi and check that the last lake reading still has its date.
 - Check the detected city on the weather face, then try another network. Confirm the interface responds to touch while requests are in progress.
 - Compare reported battery bars at several charge levels against a meter on the 1,100 mAh pack. Charging can raise terminal voltage. The bars estimate charge and do not indicate charger status.
+
+
+## Lakeside lore
+
+Watch the waterline. If something jumps, see if you can catch it. The lake has a name worth tapping, boaters who know when to celebrate, and someone who keeps the campfire going after midnight.
