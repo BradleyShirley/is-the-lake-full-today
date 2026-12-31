@@ -10,6 +10,8 @@
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
 #include <time.h>
+#include "LakeScenes.h"
+#include "LocalUpdate.h"
 
 // Read decoded HTTP bodies in small chunks. ArduinoJson consumes this reader directly.
 class HttpsReader {
@@ -57,6 +59,7 @@ struct Lake {
 enum class Sky : uint8_t { Unknown, Sun, Moon, Cloud, PartlySunny, PartlyClear, Rain, Snow, Storm, Fog };
 
 struct Report {
+  char fullDate[11]{};
   Sky sky = Sky::Unknown;
   Lake lake;
   char city[48]{}, temperature[16]{}, rain[20]{}, wind[32]{};
@@ -182,6 +185,16 @@ class Sources {
     if (!used || !input.complete()) return false;
     Lake result = rows[newest];
     if (strcmp(result.date, report.lake.date) < 0) return false;
+    // Accept a crossing only on a fresh, fetched report. An already-full
+    // first reading or replay of an offline cache isn't a crossing.
+    time_t yesterday = time(nullptr) - 86400;
+    tm localYesterday{};
+    localtime_r(&yesterday, &localYesterday);
+    char freshSince[11];
+    strftime(freshSince, sizeof(freshSince), "%Y-%m-%d", &localYesterday);
+    if (result.percent < 100 || strcmp(report.fullDate, freshSince) < 0) report.fullDate[0] = 0;
+    if (result.percent >= 100 && report.lake.date[0] && report.lake.percent < 100 &&
+        strcmp(result.date, freshSince) >= 0) strlcpy(report.fullDate, result.date, sizeof(report.fullDate));
     tm day{};
     if (!strptime(result.date, "%Y-%m-%d", &day)) return false;
     day.tm_hour = 12; day.tm_mday -= 7; day.tm_isdst = -1;
@@ -231,6 +244,8 @@ Adafruit_GC9A01A screen(9, 8, 14); // CS, DC, reset
 GFXcanvas16 frame(240, 240);
 WiFiManager wifi;
 Sources sources;
+LakeScenes scenes;
+LocalUpdate updater;
 Report view;
 char portalName[24], portalKey[12];
 volatile bool touchEvent = false;
@@ -245,6 +260,7 @@ class Faces {
   uint32_t lastBattery = 0, lastGesture = 0;
   uint32_t faceSince = 0, lastFrame = 0;
   bool timerStarted = false;
+  bool wasUpdating = false;
   time_t displayedMinute = -1;
   const uint16_t white = 0xffff, navy = 0x0864, blue = 0x032e, mint = 0x76f7;
   void label(String text, int y, int size = 2, uint16_t color = 0xffff) {
@@ -275,8 +291,13 @@ class Faces {
     if (!touchEvent) return;
     touchEvent = false;
     Wire.beginTransmission(0x15); Wire.write(0x01);
-    if (Wire.endTransmission(false) || Wire.requestFrom(uint8_t(0x15), uint8_t(1)) != 1) return;
+    if (Wire.endTransmission(false) || Wire.requestFrom(uint8_t(0x15), uint8_t(6)) != 6) return;
     int id = Wire.read();
+    Wire.read(); // Finger count, followed by two 12-bit screen coordinates.
+    int x = (Wire.read() & 15) << 8;
+    x |= Wire.read();
+    int y = (Wire.read() & 15) << 8;
+    y |= Wire.read();
     if (!id || millis() - lastGesture < 220) return;
     if (id == 3 || id == 4) {
       int count = portal ? 4 : 3;
@@ -284,7 +305,9 @@ class Faces {
       details = false;
     }
     else if (id == 5 && face == Clock) { face = Travis; details = false; }
-    else if (id == 5 && face == Travis) details = !details;
+    else if (id == 5 && face == Travis) {
+      if (details || !view.lake.date[0] || !scenes.tap(x, y, millis())) details = !details;
+    }
     else return;
     lastGesture = millis(); faceSince = lastGesture; dirty = true;
   }
@@ -392,13 +415,31 @@ class Faces {
       label(trend, 139, 1);
     } else {
       waterWindow(view.lake.percent);
+      scenes.draw(frame, lastFrame, view.lake.percent, view.fullDate, time(nullptr));
       label(String(view.lake.percent, 1) + "%", 117, 4);
-      label(view.lake.percent >= 100 ? "At capacity" : "of capacity", 157, 2);
+      if (scenes.caught()) scenes.card(frame);
+      else label(view.lake.percent >= 100 ? "At capacity" : "of capacity", 157, 2);
     }
     label(String("As of ") + view.lake.date, 192, 1);
   }
 public:
   void tick() {
+    updater.tick();
+    if (updater.active()) {
+      if (!wasUpdating) {
+        scenes.leave();
+        frame.fillScreen(navy);
+        label("UPDATE MODE", 49, 2, mint);
+        label("Open on same Wi-Fi", 82, 1);
+        label(updater.address(), 98, 1);
+        label("User: clock", 122, 1);
+        label(String("Key: ") + updater.password(), 141, 1);
+        label("Closes in 5 minutes", 173, 1);
+        screen.drawRGBBitmap(0, 0, frame.getBuffer(), 240, 240);
+      }
+      wasUpdating = true; return;
+    }
+    if (wasUpdating) { touchEvent = false; dirty = true; faceSince = millis(); wasUpdating = false; }
     if (xQueueReceive(reports, &view, 0) == pdTRUE) dirty = true;
     bool portal = wifi.getConfigPortalActive();
     if (portal != wasPortal) { face = portal ? Setup : Clock; details = false; dirty = true; }
@@ -410,6 +451,7 @@ public:
       details = false; faceSince = nowMs; dirty = true;
     }
     if (face == Travis && !details && view.lake.date[0] && nowMs - lastFrame >= 160) dirty = true;
+    if (face != Travis || details) scenes.leave();
     if (!lastBattery || millis() - lastBattery >= 3000) {
       int previous = batteryBars; sampleBattery(); lastBattery = millis(); dirty |= previous != batteryBars;
     }
@@ -444,6 +486,8 @@ void setup() {
   snprintf(portalKey, sizeof(portalKey), "%08lX", (unsigned long)esp_random());
   wifi.setConfigPortalBlocking(false); wifi.setConnectTimeout(10);
   wifi.autoConnect(portalName, portalKey);
+  scenes.begin();
+  updater.begin();
   configTzTime("CST6CDT,M3.2.0/2,M11.1.0/2", "pool.ntp.org", "time.nist.gov");
   if (xTaskCreate([](void *) { sources.run(); }, "feeds", 16384, nullptr, 1, nullptr) != pdPASS) strlcpy(view.status, "Network task unavailable", sizeof(view.status));
 }
